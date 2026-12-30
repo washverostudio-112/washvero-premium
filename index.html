@@ -107,7 +107,69 @@ async function adminGate(){document.getElementById('adminLogin').classList.remov
 async function adminLogin(e){e.preventDefault();const f=e.target,m=document.getElementById('loginMessage');m.textContent='Signing in…';const {data,error}=await db.auth.signInWithPassword({email:f.email.value.trim(),password:f.password.value});if(error){m.textContent='Sign-in failed. Check your email and password.';return}const ok=await verifyAdmin(data.user);if(!ok){await db.auth.signOut();m.textContent='This account does not have admin access.'}}
 async function verifyAdmin(user){const {data,error}=await db.from('user_roles').select('role').eq('user_id',user.id).maybeSingle();if(error||!data||data.role!=='admin'){document.getElementById('adminLogin').classList.remove('hide');document.getElementById('adminPanel').classList.add('hide');return false}document.getElementById('adminLogin').classList.add('hide');document.getElementById('adminPanel').classList.remove('hide');await adminTab('appointments');return true}
 async function adminLogout(){await db.auth.signOut();document.getElementById('adminPanel').classList.add('hide');document.getElementById('adminLogin').classList.remove('hide');document.getElementById('loginMessage').textContent='You have been signed out.'}
-async function adminTab(tab,btn){document.querySelectorAll('#admin .tab').forEach(x=>x.classList.remove('active'));if(btn)btn.classList.add('active');const c=document.getElementById('adminContent');c.innerHTML='<p class="muted">Loading secure records…</p>';if(tab==='appointments'){const {data,error}=await db.from('bookings').select('*').order('created_at',{ascending:false});if(error){c.innerHTML='<p class="notice">Could not load bookings. Confirm that your admin role and RLS policies are configured.</p>';return}state.bookings=data||[];document.getElementById('statBookings').textContent=state.bookings.length;document.getElementById('statPending').textContent=state.bookings.filter(b=>b.status==='Requested').length;c.innerHTML=`<h3>Appointment requests</h3>${bookingTable()}<button class="btn ghost small" onclick="adminTab('appointments')">REFRESH</button>`;return}if(tab==='customers'){c.innerHTML='<h3>Customer directory</h3><p class="muted">Customer records will be enabled after the secure customer-account workflow is configured.</p>';return}if(tab==='memberships'){c.innerHTML='<h3>Membership management</h3><p class="muted">No sample membership or payment data is shown. Membership activation and payment processing will be connected after plan terms and payment gateway setup.</p>';return}if(tab==='reports'){c.innerHTML='<h3>Reports</h3><p class="muted">Reports will show verified booking and payment records when payment processing is connected.</p>';}}
+async function adminTab(tab,btn){document.querySelectorAll('#admin .tab').forEach(x=>x.classList.remove('active'));if(btn)btn.classList.add('active');const c=document.getElementById('adminContent');c.innerHTML='<p class="muted">Loading secure records…</p>';if(tab==='appointments'){const {data,error}=await db.from('bookings').select('*').order('created_at',{ascending:false});if(error){c.innerHTML='<p class="notice">Could not load bookings. Confirm that your admin role and RLS policies are configured.</p>';return}state.bookings=data||[];document.getElementById('statBookings').textContent=state.bookings.length;document.getElementById('statPending').textContent=state.bookings.filter(b=>b.status==='Requested').length;c.innerHTML=`<h3>Appointment requests</h3>${bookingTable()}<button class="btn ghost small" onclick="adminTab('appointments')">REFRESH</button>`;if(tab==='customers'){
+const {data,error}=await db
+.from('bookings')
+.select('customer_name,phone,vehicle_type,booking_date,created_at')
+.order('created_at',{ascending:false});
+
+if(error){
+c.innerHTML='<p class="notice">Could not load customer records. Please check admin permissions.</p>';
+console.error(error);
+return;
+}
+
+const customers=new Map();
+
+(data||[]).forEach(b=>{
+const phone=String(b.phone||'').trim();
+if(!phone)return;
+
+if(!customers.has(phone)){
+customers.set(phone,{
+name:b.customer_name,
+phone,
+bookings:0,
+lastBooking:b.booking_date,
+vehicles:new Set()
+});
+}
+
+const customer=customers.get(phone);
+customer.bookings++;
+customer.vehicles.add(b.vehicle_type);
+});
+
+const records=Array.from(customers.values());
+
+c.innerHTML=`
+<h3>Customer directory</h3>
+<p class="muted">${records.length} unique customers from booking records.</p>
+${records.length?`
+<div class="tableWrap">
+<table class="table">
+<tr>
+<th>Customer</th>
+<th>Phone</th>
+<th>Total bookings</th>
+<th>Vehicles</th>
+<th>Latest appointment</th>
+</tr>
+${records.map(x=>`
+<tr>
+<td>${esc(x.name)}</td>
+<td>${esc(x.phone)}</td>
+<td>${x.bookings}</td>
+<td>${esc([...x.vehicles].join(', '))}</td>
+<td>${esc(x.lastBooking||'—')}</td>
+</tr>
+`).join('')}
+</table>
+</div>`:'<p class="muted">No customer records found yet.</p>'}
+<button class="btn ghost small" onclick="adminTab('customers')">REFRESH</button>
+`;
+return;
+}{c.innerHTML='<h3>Customer directory</h3><p class="muted">Customer records will be enabled after the secure customer-account workflow is configured.</p>';return}if(tab==='memberships'){c.innerHTML='<h3>Membership management</h3><p class="muted">No sample membership or payment data is shown. Membership activation and payment processing will be connected after plan terms and payment gateway setup.</p>';return}if(tab==='reports'){c.innerHTML='<h3>Reports</h3><p class="muted">Reports will show verified booking and payment records when payment processing is connected.</p>';}}
 function bookingTable(){if(!state.bookings.length)return '<p class="muted">No booking requests yet.</p>';return `<div class="tableWrap"><table class="table"><tr><th>Customer</th><th>Phone</th><th>Vehicle</th><th>Service</th><th>Date / time</th><th>Add-ons / estimate</th><th>Status</th><th>Update</th></tr>${state.bookings.map(b=>`<tr><td>${esc(b.customer_name)}</td><td>${esc(b.phone)}</td><td>${esc(b.vehicle_type)}<br>${esc(b.registration_number)}</td><td>${esc(b.service)}</td><td>${esc(b.booking_date)}<br>${esc(b.booking_time)}</td><td>${esc((b.addons||[]).join(', ')||'—')}<br><span class="muted">₹${Number(b.estimated_price||0).toLocaleString('en-IN')}${b.quote_required?' + quote':''}</span></td><td><span class="pill">${esc(b.status)}</span></td><td><select aria-label="Update booking status" onchange="updateBookingStatus('${b.id}',this.value)"><option value="">Change…</option><option>Confirmed</option><option>In Progress</option><option>Completed</option><option>Cancelled</option></select></td></tr>`).join('')}</table></div>`}
 async function updateBookingStatus(id,status){if(!status)return;const {error}=await db.from('bookings').update({status}).eq('id',id);if(error){alert('Could not update status.');return}await adminTab('appointments');}
 function esc(s){return String(s??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]))}
