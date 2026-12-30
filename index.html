@@ -98,7 +98,53 @@ function openModal(html){document.getElementById('modalContent').innerHTML=html;
 const serviceMenu=[['Exterior wash',299],['Premium wash',499],['Interior detailing',999],['Snow foam pre-wash',149],['Underbody wash',199],['Alloy wheel deep clean',299],['Tyre dressing',99],['Glass cleaning',149],['Headlight restoration',699],['Interior vacuum upgrade',199],['Seat & carpet shampoo',1499],['Leather cleaning & conditioning',799],['Dashboard & trim polish',249],['Odour treatment',399],['Roof-liner cleaning',599],['Machine polishing',2499],['Paint correction',4999],['Engine bay detailing',799],['Full-body detailing',2999],['Swirl-mark treatment',1999],['Ceramic coating',5999],['Paint Protection Film (PPF)',0],['Paint correction + protection',0]];
 function openBooking(){const opts=serviceMenu.map(([n,p])=>`<option value="${esc(n)}" data-price="${p}">${esc(n)} — ${p?'from ₹'+p.toLocaleString('en-IN'):'quote after inspection'}</option>`).join('');const extras=serviceMenu.slice(3).map(([n,p])=>`<label class="addonChoice"><input type="checkbox" name="addons" value="${esc(n)}" data-price="${p}" onchange="updateEstimate()"><span>${esc(n)} <b style="color:var(--gold2)">${p?'+₹'+p.toLocaleString('en-IN'):'custom quote'}</b></span></label>`).join('');openModal(`<div class="eyebrow">RESERVE YOUR VISIT</div><h2 style="font:600 30px 'Playfair Display'">Book an appointment</h2><p class="muted">Choose your main service and optional add-ons. Ceramic coating and PPF require inspection before a final quote.</p><form onsubmit="submitBooking(event)"><div class="formgrid"><div class="field"><label>Your name</label><input name="name" required maxlength="80" placeholder="Full name"></div><div class="field"><label>Mobile number</label><input name="phone" required inputmode="numeric" pattern="[0-9]{10}" maxlength="10" placeholder="10-digit mobile"></div><div class="field"><label>Vehicle type</label><select name="vehicle"><option>Hatchback</option><option>Sedan</option><option>SUV</option><option>Luxury / other</option></select></div><div class="field"><label>Registration number</label><input name="reg" required maxlength="20" placeholder="RJ XX XX XXXX"></div><div class="field"><label>Main service</label><select name="service" id="mainService" onchange="updateEstimate()">${opts}</select></div><div class="field"><label>Preferred date</label><input name="date" type="date" min="${new Date().toISOString().slice(0,10)}" required></div><div class="field"><label>Preferred time</label><select name="time"><option>9:00 AM</option><option>10:00 AM</option><option>11:00 AM</option><option>12:00 PM</option><option>2:00 PM</option><option>3:00 PM</option><option>4:00 PM</option><option>5:00 PM</option></select></div></div><h3 style="font:600 21px 'Playfair Display';margin:20px 0 10px">Optional add-ons</h3><div class="addonGrid" style="grid-template-columns:repeat(2,1fr)">${extras}</div><div class="estimate"><span>Estimated starting total</span><strong id="bookingEstimate">₹299</strong></div><p class="notice">Prices are starting estimates. Final quote is confirmed after vehicle inspection. This request is not a confirmed appointment.</p><button class="btn" type="submit">SEND BOOKING REQUEST</button></form>`)}
 function updateEstimate(){const main=document.getElementById('mainService');if(!main)return;let total=Number(main.selectedOptions[0].dataset.price||0),quote=total===0;document.querySelectorAll('input[name="addons"]:checked').forEach(x=>{const v=Number(x.dataset.price||0);total+=v;if(v===0)quote=true});const out=document.getElementById('bookingEstimate');if(out)out.textContent=quote&&total===0?'Quote after inspection':'₹'+total.toLocaleString('en-IN')+'+'+(quote?' + inspection quote':'')}
-async function submitBooking(e){e.preventDefault();const form=e.target,fd=new FormData(form),main=document.getElementById('mainService');const selected=Array.from(document.querySelectorAll('input[name="addons"]:checked'));const base=Number(main.selectedOptions[0].dataset.price||0);const estimate=base+selected.reduce((a,x)=>a+Number(x.dataset.price||0),0);const quoteRequired=base===0||selected.some(x=>Number(x.dataset.price||0)===0);const payload={customer_name:String(fd.get('name')).trim(),phone:String(fd.get('phone')).trim(),vehicle_type:fd.get('vehicle'),registration_number:String(fd.get('reg')).trim().toUpperCase(),service:fd.get('service'),addons:selected.map(x=>x.value),booking_date:fd.get('date'),booking_time:fd.get('time'),estimated_price:estimate,quote_required:quoteRequired,status:'Requested'};const submit=form.querySelector('button[type="submit"]');submit.disabled=true;submit.textContent='SENDING…';const {error}=await db.from('bookings').insert(payload);if(error){alert('Booking could not be submitted. Please try again or contact Washvero.');console.error(error);submit.disabled=false;submit.textContent='SEND BOOKING REQUEST';return}closeModal();alert('Your booking request has been submitted successfully. Washvero will contact you to confirm the appointment and final quote.');}
+async function submitBooking(e) {
+  e.preventDefault();
+
+  const form = e.target;
+  const fd = new FormData(form);
+  const main = document.getElementById('mainService');
+  const selected = Array.from(document.querySelectorAll('input[name="addons"]:checked'));
+  const base = Number(main.selectedOptions[0].dataset.price || 0);
+  const estimate = base + selected.reduce((a, x) => a + Number(x.dataset.price || 0), 0);
+  const quoteRequired = base === 0 || selected.some(x => Number(x.dataset.price || 0) === 0);
+
+  const payload = {
+    customer_name: String(fd.get('name')).trim(),
+    phone: String(fd.get('phone')).trim(),
+    vehicle_type: fd.get('vehicle'),
+    registration_number: String(fd.get('reg')).trim().toUpperCase(),
+    service: fd.get('service'),
+    addons: selected.map(x => x.value),
+    booking_date: fd.get('date'),
+    booking_time: fd.get('time'),
+    estimated_price: estimate,
+    quote_required: quoteRequired,
+    status: 'Requested'
+  };
+
+  const submit = form.querySelector('button[type="submit"]');
+  submit.disabled = true;
+  submit.textContent = 'SENDING…';
+
+  try {
+    const { error } = await db.from('bookings').insert(payload);
+    if (error) {
+      console.error('Supabase booking error:', error);
+      alert('Booking error: ' + error.message);
+      submit.disabled = false;
+      submit.textContent = 'SEND BOOKING REQUEST';
+      return;
+    }
+    closeModal();
+    alert('Booking request submitted successfully!');
+  } catch (err) {
+    console.error('Booking network error:', err);
+    alert('Error: ' + (err.message || 'Network connection failed'));
+    submit.disabled = false;
+    submit.textContent = 'SEND BOOKING REQUEST';
+  }
+}
 function buyPlan(plan,price){openModal(`<div class="eyebrow">WASHVERO CLUB</div><h2 style="font:600 30px 'Playfair Display'">${esc(plan)} membership</h2><div class="price">₹${price.toLocaleString('en-IN')}<span> / month</span></div><p class="muted">Membership enquiries are not yet available for online payment. Please contact Washvero to confirm plan terms and availability.</p><button class="btn" onclick="closeModal()">CLOSE</button>`)}
 function showPublic(){document.getElementById('public').classList.remove('hidden');document.getElementById('portal').classList.remove('active');document.getElementById('admin').classList.remove('active');window.scrollTo(0,0)}
 function showPortal(which){closeNav();document.getElementById('public').classList.add('hidden');document.getElementById('portal').classList.toggle('active',which==='customer');document.getElementById('admin').classList.toggle('active',which==='admin');if(which==='customer'){document.getElementById('portalTitle').textContent='Customer portal';customerTab('overview')}else if(which==='admin'){adminGate()}window.scrollTo(0,0)}
